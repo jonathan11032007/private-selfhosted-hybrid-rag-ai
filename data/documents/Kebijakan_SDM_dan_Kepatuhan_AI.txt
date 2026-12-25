@@ -1,0 +1,16 @@
+PANDUAN TATA KELOLA SDM & EVALUASI AKURASI SISTEM RAG INTERNAL
+Kode Referensi: HR-AI-GOV-2026
+Berlaku untuk: Seluruh Karyawan Engineering, Legal, dan Operasional
+
+1. Prosedur Permohonan Akses Basis Pengetahuan (Knowledge Base Onboarding)
+Setiap karyawan baru yang membutuhkan akses ke asisten AI internal wajib mengajukan tiket persetujuan menggunakan kode formulir FORM-AI-77B yang ditandatangani oleh Kepala Departemen terkait. Masa aktif token akses lokal adalah 180 hari dan harus diperbarui setiap semester.
+
+2. Standar Evaluasi Akurasi Pencarian (Hybrid Retrieval Standard)
+Tim AI Engineering mewajibkan penggunaan arsitektur Hybrid Search yang menggabungkan Dense Embedding (BAAI/bge-m3) dan Sparse Lexical Search (BM25) disertai Cross-Encoder Reranker (BAAI/bge-reranker-v2-m3).
+Ambang batas kualitas minimum sebelum rilis ke produksi:
+- Metrik Hit Rate @ 4 minimal mencapai 92% pada dataset uji internal.
+- Metrik Faithfulness (bebas halusinasi di luar dokumen) minimal mencapai 97%.
+- Sistem wajib menolak menjawab apabila informasi tidak tercantum di dalam koleksi dokumen resmi perusahaan.
+
+3. Jam Operasional Pemeliharaan Rutin
+Jendela pemeliharaan rutin (maintenance window) untuk pembaruan indeks dokumen massal dan pembaruan kernel Ubuntu dijadwalkan setiap hari Minggu pukul 22:00 hingga 23:30 WIB.

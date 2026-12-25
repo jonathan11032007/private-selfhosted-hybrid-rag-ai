@@ -1,0 +1,119 @@
+# ==============================================================================
+# docker-compose.yml
+# Topologi Standar: Ollama (Inference) + Qdrant (Hybrid Vector DB) + RAG UI
+# Keamanan: Semua port di-bind ke 127.0.0.1 agar tidak terekspos ke internet publik
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. Runtime Engine: Ollama (Backend GGUF / llama.cpp dengan akselerasi CUDA)
+  # ----------------------------------------------------------------------------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: private_ai_ollama
+    restart: unless-stopped
+    # KEAMANAN KRITIS: Bind hanya ke loopback 127.0.0.1!
+    # Docker memanipulasi iptables secara langsung dan mem-bypass UFW jika ditulis "11434:11434"
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ./volumes/ollama:/root/.ollama
+    environment:
+      # Aktifkan Flash Attention untuk mempercepat prefill konteks dokumen RAG panjang
+      - OLLAMA_FLASH_ATTENTION=1
+      # Kuantisasi KV-Cache ke 8-bit: menghemat ~50% konsumsi VRAM konteks dengan nyaris 0 degradasi!
+      - OLLAMA_KV_CACHE_TYPE=q8_0
+      # Pertahankan model di VRAM selama 30 menit agar respons chat berikutnya instan (tanpa cold-start)
+      - OLLAMA_KEEP_ALIVE=30m
+      # Batasi antrean paralel sesuai kapasitas consumer GPU tunggal
+      - OLLAMA_NUM_PARALLEL=2
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - ai_private_net
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # ----------------------------------------------------------------------------
+  # 2. Init Container: Otomatis mengunduh model LLM yang ditentukan di .env
+  # ----------------------------------------------------------------------------
+  ollama-puller:
+    image: ollama/ollama:latest
+    container_name: private_ai_model_puller
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Memastikan model ${LLM_MODEL:-qwen3:14b} tersedia di penyimpanan lokal..."
+        ollama pull "${LLM_MODEL:-qwen3:14b}"
+        echo "Model ${LLM_MODEL:-qwen3:14b} siap melayani inferensi!"
+    restart: "no"
+    networks:
+      - ai_private_net
+
+  # ----------------------------------------------------------------------------
+  # 3. Vector & Lexical Database: Qdrant (Menyimpan Dense + Sparse BM25 Vectors)
+  # ----------------------------------------------------------------------------
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    container_name: private_ai_qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
+    volumes:
+      - ./volumes/qdrant:/qdrant/storage
+    environment:
+      - QDRANT__TELEMETRY_DISABLED=true
+    networks:
+      - ai_private_net
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ----------------------------------------------------------------------------
+  # 4. Orchestration & UI Service: LlamaIndex Hybrid RAG + Streamlit
+  # ----------------------------------------------------------------------------
+  rag-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: private_ai_rag_ui
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8501:8501"
+    env_file:
+      - .env
+    environment:
+      # Simpan model embedding & reranker di volume persisten agar tidak diunduh ulang
+      - HF_HOME=/app/hf_cache
+      - FASTEMBED_CACHE_PATH=/app/hf_cache/fastembed
+    volumes:
+      - ./data/documents:/app/data/documents
+      - ./volumes/hf_cache:/app/hf_cache
+    networks:
+      - ai_private_net
+
+networks:
+  ai_private_net:
+    driver: bridge

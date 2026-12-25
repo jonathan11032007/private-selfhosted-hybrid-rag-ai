@@ -1,0 +1,14 @@
+# Environment & Secrets
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Persistent Runtime Volumes & Heavy Model Weights
+volumes/
+qdrant_storage/
+*.gguf
+*.safetensors
+*.bin

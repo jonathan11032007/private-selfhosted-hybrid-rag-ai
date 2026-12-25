@@ -1,0 +1,81 @@
+# ==============================================================================
+# docker-compose.vllm.yml
+# Alternatif High-Throughput Production Runtime menggunakan vLLM (PagedAttention)
+# Cara pakai:
+#   1. Ubah LLM_API_BASE=http://vllm:8000/v1 dan LLM_MODEL=Qwen/Qwen3-14B-AWQ di .env
+#   2. Jalankan: docker compose -f docker-compose.vllm.yml up -d --build
+# ==============================================================================
+
+services:
+  vllm:
+    image: vllm/vllm-openai:latest
+    container_name: private_ai_vllm
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    # ipc: host diperlukan oleh PyTorch/NCCL shared memory pada vLLM
+    ipc: host
+    volumes:
+      - ./volumes/hf_cache:/root/.cache/huggingface
+    environment:
+      - HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-0}
+    # Parameter tuning kritis untuk Consumer GPU 24GB (misal RTX 3090 / 4090):
+    # --quantization awq_marlin : kernel INT4 tercepat di GPU Ampere/Ada/Blackwell
+    # --gpu-memory-utilization  : alokasikan 88% VRAM untuk bobot + PagedAttention KV-Cache
+    # --max-model-len           : batasi panjang konteks maksimum agar tidak Out-Of-Memory
+    command: >
+      --model ${LLM_MODEL:-Qwen/Qwen3-14B-AWQ}
+      --quantization awq_marlin
+      --dtype half
+      --max-model-len ${LLM_CONTEXT_WINDOW:-16384}
+      --gpu-memory-utilization 0.88
+      --port 8000
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - ai_private_net
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    container_name: private_ai_qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - ./volumes/qdrant:/qdrant/storage
+    environment:
+      - QDRANT__TELEMETRY_DISABLED=true
+    networks:
+      - ai_private_net
+
+  rag-ui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: private_ai_rag_ui
+    restart: unless-stopped
+    depends_on:
+      - vllm
+      - qdrant
+    ports:
+      - "127.0.0.1:8501:8501"
+    env_file:
+      - .env
+    environment:
+      - LLM_API_BASE=http://vllm:8000/v1
+      - HF_HOME=/app/hf_cache
+      - FASTEMBED_CACHE_PATH=/app/hf_cache/fastembed
+    volumes:
+      - ./data/documents:/app/data/documents
+      - ./volumes/hf_cache:/app/hf_cache
+    networks:
+      - ai_private_net
+
+networks:
+  ai_private_net:
+    driver: bridge
